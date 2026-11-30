@@ -43,6 +43,7 @@ let lastBrief = { prompt: '', contentType: 'caption' };
 let contentType = 'caption';
 let pendingFiles = [];        // [{ name, examples: [] }]
 let busy = false;
+let documentUploads = 0;
 
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -92,6 +93,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   pendingFiles = saved.pendingFiles || [];
   renderAttachments();
   $('prompt').value = saved.prompt || '';
+  autoGrow();
   $('content-type').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === contentType));
   if (saved.messages?.length) saved.messages.forEach(m => addMsg(m.role === 'user' ? 'user' : 'bot', `<div style="white-space:pre-wrap">${escapeHtml(m.text)}</div>`));
   else greet();
@@ -109,7 +111,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 /* ---------- Account menu ---------- */
 function wireAccountMenu() {
-  $('logout-btn').addEventListener('click', () => { clearToken(); window.location.href = 'login.html'; });
+  $('logout-btn').addEventListener('click', () => { logClientActivity('logout');clearToken(); window.location.href = 'login.html'; });
   $('profile-icon-btn').addEventListener('click', () => $('profile-dropdown').classList.toggle('open'));
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.profile-menu')) $('profile-dropdown').classList.remove('open');
@@ -147,7 +149,8 @@ function greet() {
 function autoGrow() {
   const t = $('prompt');
   t.style.height = 'auto';
-  t.style.height = Math.min(t.scrollHeight, 160) + 'px';
+  // CSS caps the height; measure from zero so deleting text shrinks it too.
+  t.style.height = t.scrollHeight + 'px';
 }
 
 function renderImageReferences() {
@@ -157,7 +160,36 @@ async function saveImageReferences(references) {
   await authFetch(`/projects/${encodeURIComponent(projectId)}/image-references`, {method:'PUT',body:JSON.stringify({references})});
   project.image_references=references;renderImageReferences();
 }
+function renderDocuments() {
+  const docs=project.documents || [];
+  $('project-documents').hidden=!docs.length;
+  $('document-count').textContent=`(${docs.length})`;
+  $('document-list').innerHTML=docs.map(doc=>`<div class="document-row"><strong>${escapeHtml(doc.name)}</strong><small>${doc.page_count} pages · ${doc.ocr_pages?.length || 0} OCR · ${doc.status==='partial' ? 'Needs review' : 'Ready'}${doc.warnings?.length ? ' · '+escapeHtml(doc.warnings.join(' ')) : ''}</small><div><button type="button" class="btn-ghost" data-doc-preview="${doc.id}">Read text</button><button type="button" class="btn-ghost" data-doc-download="${doc.id}">Download</button><button type="button" class="btn-ghost" data-doc-remove="${doc.id}">Remove</button></div></div>`).join('');
+}
+async function uploadPdf(file) {
+  if(file.size>6_000_000) throw new Error('PDF files must be no larger than 6 MB.');
+  documentUploads++;$('send-btn').disabled=true;
+  const progress=addBot(`<p>Reading <b>${escapeHtml(file.name)}</b> and checking for scanned pages…</p>`);
+  try {
+    const form=new FormData();form.append('file',file);
+    const doc=await authFetch(`/projects/${encodeURIComponent(projectId)}/documents`,{method:'POST',body:form});
+    project.documents=[...(project.documents || []).filter(d=>d.id!==doc.id),doc];renderDocuments();$('project-documents').open=true;
+    progress.querySelector('.bubble').innerHTML=`<p>Read <b>${escapeHtml(doc.name)}</b>: ${doc.page_count} pages, ${doc.ocr_pages.length} using OCR. Saved to this project; relevant product details are now available for captions and image prompts.</p>${doc.warnings.length ? `<p>${escapeHtml(doc.warnings.join(' '))}</p>` : ''}<p>Use <b>Read text</b> to verify details, especially prices and measurements from scans.</p>`;
+  } catch(err) {progress.querySelector('.bubble').textContent=err.message;}
+  finally {documentUploads--;$('send-btn').disabled=busy || documentUploads>0;queueSave();}
+}
+
 function wireComposer() {
+  renderDocuments();
+  $('document-list').onclick=async e=>{
+    const button=e.target.closest('button');if(!button)return;button.disabled=true;
+    try {
+      if(button.dataset.docPreview) await previewProjectDocument(projectId,button.dataset.docPreview);
+      if(button.dataset.docDownload){const doc=project.documents.find(d=>d.id===button.dataset.docDownload);await downloadProjectDocument(projectId,doc.id,doc.name);}
+      if(button.dataset.docRemove){await authFetch(`/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(button.dataset.docRemove)}`,{method:'DELETE'});project.documents=project.documents.filter(d=>d.id!==button.dataset.docRemove);renderDocuments();}
+    } catch(err) {addBot(`<p>${escapeHtml(err.message)}</p>`);}
+    finally {button.disabled=false;}
+  };
   renderImageReferences();
   $('upload-image-reference').onclick=()=>$('image-reference-file').click();
   $('image-reference-file').onchange=async e=> {
@@ -191,6 +223,15 @@ function wireComposer() {
   });
   const prompt = $('prompt');
   prompt.addEventListener('input', autoGrow);
+  let promptWidth = prompt.clientWidth;
+  new ResizeObserver(() => {
+    if (prompt.clientWidth !== promptWidth) {
+      promptWidth = prompt.clientWidth;
+      autoGrow();
+    }
+  }).observe(prompt);
+  window.addEventListener('resize', autoGrow);
+  document.fonts.ready.then(autoGrow);
   prompt.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
   });
@@ -224,6 +265,10 @@ function wireComposer() {
 /* ---------- Style-example files ---------- */
 async function addFiles(fileList) {
   for (const file of Array.from(fileList || [])) {
+    if(/\.pdf$/i.test(file.name) || file.type==='application/pdf') {
+      try {await uploadPdf(file);}catch(err){addBot(`<p>${escapeHtml(err.message)}</p>`);}
+      continue;
+    }
     if (/^image\/(png|jpeg|webp)$/.test(file.type)) {
       try {
         const refs=project.image_references || [];if(refs.length>=3) throw new Error('Remove a reference image before adding another (maximum three).');
@@ -233,7 +278,7 @@ async function addFiles(fileList) {
       continue;
     }
     if (!/\.(txt|md|csv)$/i.test(file.name)) {
-      addBot(`<p>I can read <b>.txt</b>, <b>.md</b> and <b>.csv</b> files of past posts. <b>${escapeHtml(file.name)}</b> isn\u2019t one of those.</p>`);
+      addBot(`<p>I can read <b>PDF</b> product documents and <b>.txt</b>, <b>.md</b> and <b>.csv</b> past-post files. <b>${escapeHtml(file.name)}</b> isn\u2019t one of those.</p>`);
       continue;
     }
     if (file.size > 1_000_000) {
@@ -291,7 +336,7 @@ function renderAttachments() {
 /* ---------- Send ---------- */
 async function onSend(e) {
   e.preventDefault();
-  if (busy) return;
+  if (busy || documentUploads) return;
   const text = $('prompt').value.trim();
   const files = pendingFiles;
   if (!text && !files.length) { $('prompt').focus(); return; }
@@ -325,7 +370,8 @@ async function onSend(e) {
 async function saveExamples(files) {
   projectFiles.push(...files.map(f => ({name:f.name,text:f.examples.join('\n\n')})));
   addBot(`<p>Saved ${files.length} reference file(s) to this project.</p>`);
-  queueSave();
+  clearTimeout(saveTimer);
+  await saveWorkspace();
 }
 
 /* ==========================================================================
@@ -609,7 +655,7 @@ function candidateTemplate(state, index, c) {
       <div class="candidate-text">${renderMarkdown(c.text)}</div>
       <div class="candidate-actions">
         <button type="button" class="use-btn" data-action="image">Generate image / poster</button>
-        <button type="button" class="use-btn" data-action="copy" aria-label="Copy draft for ${escapeHtml(state)}">Copy</button>
+        <button type="button" class="draft-copy-btn" data-action="copy" title="Copy draft" aria-label="Copy draft for ${escapeHtml(state)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/></svg></button>
         <button type="button" class="thumb ${c.thumbs === 'up' ? 'active' : ''}" data-action="up" aria-label="Thumbs up" aria-pressed="${c.thumbs === 'up'}">👍</button>
         <button type="button" class="thumb ${c.thumbs === 'down' ? 'active' : ''}" data-action="down" aria-label="Thumbs down" aria-pressed="${c.thumbs === 'down'}">👎</button>
         <button type="button" class="use-btn" data-action="use">${isSelected ? 'Selected' : 'Use this'}</button>
@@ -660,6 +706,7 @@ async function giveFeedback(state, index, thumbs) {
 
 function selectTagline(state, index) {
   selectedTaglines[state] = currentCandidates[state][index].text;
+  logClientActivity('draft_selected',{state,asset_kind:'draft'});
   generated.filter(x => x.state === state && x.text === selectedTaglines[state]).forEach(x => x.approved=true);
   queueSave();
   rerenderCard(state);
@@ -707,6 +754,7 @@ function wireEmail() {
 
 
 async function generateCampaignImage(state, index, button) {
+  if(documentUploads){addBot('<p>Wait for the PDF to finish processing before generating an image.</p>');return;}
   const row = button.closest('.candidate-row');
   const content = currentCandidates[state][index].text;
   button.disabled = true;
@@ -720,10 +768,10 @@ async function generateCampaignImage(state, index, button) {
     if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data.image)) throw new Error('Invalid image response');
     const posterData = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data.poster || '') ? data.poster : null;
     const image = document.createElement('img'); image.src=posterData || data.image; image.alt='Generated campaign illustration for ' + state;
-    const download = document.createElement('a'); download.href=data.image; download.download='campaign-image.jpg'; download.className='btn-ghost'; download.textContent='Download image';
+    const download = document.createElement('a'); download.href=data.image; download.download='campaign-image.jpg'; download.className='btn-ghost'; download.textContent='Download image';download.addEventListener('click',()=>logClientActivity('image_downloaded',{state,asset_kind:'image'}));
     const poster = document.createElement('button'); poster.type='button'; poster.className='btn-ghost'; poster.textContent='Download poster with content';
     poster.onclick=() => {
-      if (posterData) {const a=document.createElement('a');a.href=posterData;a.download='campaign-poster.jpg';a.click();}
+      if (posterData) {const a=document.createElement('a');a.href=posterData;a.download='campaign-poster.jpg';a.click();logClientActivity('poster_downloaded',{state,asset_kind:'poster'});}
       else downloadCampaignPoster(image, data.caption || content, profile.business_name || '');
     };
     const note=document.createElement('p');note.textContent=data.note;

@@ -36,7 +36,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_private_database_fields_are_not_returned(self):
         project = main.project_json({'_id': 'project', 'user_id': 'secret', 'name': 'Launch'})
-        self.assertEqual(project, {'id': 'project', 'name': 'Launch'})
+        self.assertEqual(project, {'id': 'project', 'name': 'Launch', 'documents': []})
 
 
 if __name__ == '__main__':

@@ -191,3 +191,10 @@ class ImageReference(LogoUpload):
 
 class ReferenceUpload(BaseModel):
     references: list[ImageReference] = Field(max_length=3)
+
+
+class ClientActivity(BaseModel):
+    event: Literal['draft_selected','draft_copied','image_downloaded','poster_downloaded','file_downloaded','document_downloaded','logout']
+    project_id: Optional[str] = Field(default=None, max_length=24)
+    state: Optional[str] = Field(default=None, max_length=120)
+    asset_kind: Optional[Literal['image','poster','document','draft','other']] = None

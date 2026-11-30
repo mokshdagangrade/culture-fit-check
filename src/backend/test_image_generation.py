@@ -133,9 +133,11 @@ class HostedImageTests(unittest.TestCase):
         requests=MagicMock()
         ReadTimeout=type('ReadTimeout',(Exception,),{})
         requests.post.side_effect=ReadTimeout('private credentials')
-        with patch.dict(sys.modules, {'requests':requests}), patch.dict(os.environ, {'FLUX_KEY':'secret','CLOUDFLARE_ACCOUNT_ID':'abc123'}):
+        with patch.dict(sys.modules, {'requests':requests}), patch.dict(os.environ, {'FLUX_KEY':'secret','CLOUDFLARE_ACCOUNT_ID':'abc123','CLOUDFLARE_IMAGE_TIMEOUT_SECONDS':'240'}):
             with self.assertRaisesRegex(ImageGenerationError, 'timed out'):
                 generate_image('Campaign')
+        self.assertEqual(requests.post.call_args.kwargs['timeout'], (15, 240))
+        self.assertEqual(requests.post.call_count, 1)
 
     def test_shared_error_code_does_not_assume_moderation(self):
         self.assertEqual(cloudflare_error_reason([{'code':3030,'message':'Unknown runtime error'}]), '')

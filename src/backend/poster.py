@@ -11,6 +11,13 @@ def extract_poster_copy(content):
     clean = re.sub(r'[*_`]', '', clean)
     dates = campaign_dates(clean)
     headline = next(iter(dates), '')
+    # Prefer an explicitly introduced product over weather or introductory copy.
+    if not headline:
+        product = re.search(r'\b(?:introduce|introducing|meet|discover|try)\s+(?:the\s+|our\s+)?([^\n,.!?;:—–]+)', clean, re.I)
+        if product:
+            phrase = product.group(1).strip()
+            if 0 < len(phrase) <= 70:
+                headline = phrase
     if not headline:
         # Optional extractive art-direction: accept only text literally present in the caption.
         try:
@@ -29,7 +36,8 @@ def extract_poster_copy(content):
             pass
     if not headline:
         line = next((line.strip() for line in clean.splitlines() if line.strip()), '')
-        headline = re.split(r'[.!?]', line)[0][:70].strip()
+        sentence = re.split(r'[.!?]', line)[0].strip()
+        headline = sentence if len(sentence) <= 70 else sentence[:71].rsplit(' ', 1)[0].rstrip(',;:')
     offer = re.search(r'\b(?:up to\s+)?\d+(?:\.\d+)?\s*%\s*off(?:\s+storewide)?\b', clean, re.I)
     when = re.search(r'\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+20\d{2})?\b', clean, re.I)
     return {'headline': headline, 'offer': offer.group(0) if offer else '', 'date': when.group(0) if when else ''}
@@ -49,10 +57,16 @@ def render_campaign_poster(image_data, content, brand=''):
         chosen = font(size)
         lines, line = [], ''
         for word in text.split():
-            # Character wrapping also handles long words without cutting off lettering.
-            for char in ((' ' if line else '') + word):
-                if draw.textlength(line + char, font=chosen) > max_width:
-                    lines.append(line.rstrip()); line = ''
+            candidate = f'{line} {word}' if line else word
+            if draw.textlength(candidate, font=chosen) <= max_width:
+                line = candidate
+                continue
+            if line:
+                lines.append(line); line = ''
+            # Split characters only when a single word cannot fit on its own.
+            for char in word:
+                if line and draw.textlength(line + char, font=chosen) > max_width:
+                    lines.append(line); line = ''
                 line += char
         if line.strip(): lines.append(line.strip())
         return lines, chosen

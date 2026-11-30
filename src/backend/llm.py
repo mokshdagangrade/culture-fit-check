@@ -119,22 +119,36 @@ def _call_single(
         # Gemini spends the shared output budget on thinking as well as copy.
         options["reasoning_effort"] = "low"
         max_tokens = max(max_tokens, 8192)
+    groq_reasoning = (urlparse(active_url).hostname == "api.groq.com"
+                      and active_model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"))
+    if groq_reasoning:
+        # GPT-OSS shares the completion budget between reasoning and final text.
+        options["reasoning_effort"] = "low"
+        max_tokens = max(max_tokens, 8192)
 
     try:
         client = provider_client(*provider[:3]) if provider else _client()
-        response = client.chat.completions.create(
-            model=active_model, messages=messages,
-            temperature=temperature, max_tokens=max_tokens, **options,
-        )
+        for attempt in range(2):
+            response = client.chat.completions.create(
+                model=active_model, messages=messages,
+                temperature=temperature, max_tokens=max_tokens, **options,
+            )
+            if (groq_reasoning and attempt == 0 and max_tokens < 16384
+                    and response.choices and response.choices[0].finish_reason == "length"):
+                max_tokens = min(max_tokens * 2, 16384)
+                logger.warning("LLM truncated completion: model=%s; retrying once with budget=%s", active_model, max_tokens)
+                continue
+            break
     except APIStatusError as exc:
         # Do not log provider response bodies: they may contain submitted data.
         logger.warning("LLM provider failure: model=%s status=%s request_id=%s",
-                       model_name(), exc.status_code, exc.request_id)
+                       active_model, exc.status_code, exc.request_id)
         error_body = exc.body if isinstance(exc.body, dict) else {}
         if isinstance(error_body.get("error"), dict):
             error_body = error_body["error"]
         if error_body.get("code") == "model_not_supported":
-            message = "This model is not served by your enabled Hugging Face providers. Choose a hosted model in LLM_MODEL or enable its provider in Hugging Face Inference Providers settings."
+            setting = "HF_MODEL" if chain_enabled() else "LLM_MODEL"
+            message = f"This model is not served by your enabled Hugging Face providers. Choose a hosted model in {setting} or enable its provider in Hugging Face Inference Providers settings."
         elif exc.status_code in (500, 502, 503, 504):
             message = "The AI provider is temporarily unavailable or experiencing high demand. Please retry in a moment."
         elif exc.status_code == 429:

@@ -107,7 +107,7 @@ If `FLUX_KEY` is absent, text-to-image generation uses `HF_TOKEN`, `HF_IMAGE_MOD
 
 Up to three reference images plus one logo are supported. Each file must be PNG, JPEG, or WebP, no larger than 1 MB or 16 megapixels. Provider inputs are resized to fit within 511 × 511 pixels while preserving aspect ratio. Reference failures are surfaced rather than silently switching to text-only generation.
 
-Generated edits can alter products and logos, so exact fidelity is not guaranteed and review is required. Images uploaded during initial project creation are stored for download but must be added through chat controls to become visual references. Caption writing does not visually inspect uploaded images. Text references support `.txt`, `.md`, `.csv`, and `.json`; PDF/Office extraction is not implemented.
+Generated edits can alter products and logos, so exact fidelity is not guaranteed and review is required. Images uploaded during initial project creation are stored for download but must be added through chat controls to become visual references. Caption writing does not visually inspect uploaded images. Text references support `.txt`, `.md`, `.csv`, and `.json`. PDF uploads support embedded text and OCR as described below; Office extraction is not implemented.
 
 Image history stores the caption in `prompt` and visual instructions in
 `visual_prompt`; `/generate-image` returns visual instructions as `prompt`.
@@ -147,3 +147,43 @@ conda run -n msml641 python src/backend/seed_brand_presets.py
 The importer uses the backend `.env` and upserts the MongoDB `brand_presets` catalog without modifying user accounts/projects. Restart Uvicorn for the new API/UI code, then refresh **Brand settings → Try a demo brand**. Preview a preset, fill the form, and save to apply it. Later imports appear on refresh without additional frontend edits. Detailed JSON facts are editable and used by text/image generation. Sample test offers are not active by default.
 
 See [data/fixtures/README.md](data/fixtures/README.md) for schema/import behavior and testing workflow. Account brand settings apply across projects; use a fresh project when switching brands so old project logos/references do not affect the test.
+
+
+### Product PDFs and scanned documentation
+
+Install the updated backend dependencies in the environment that runs Uvicorn:
+
+```bash
+conda run -n msml641 python -m pip install -r src/backend/requirements.txt
+```
+
+For scanned PDFs, install the local Tesseract OCR engine (no hosted OCR service or API key is needed):
+
+```bash
+# macOS
+brew install tesseract
+# Debian/Ubuntu
+sudo apt-get install tesseract-ocr
+```
+
+Restart Uvicorn and refresh the frontend. Attach or drop a PDF into chat, or include one when creating a project. Embedded text is read first; scanned and image-heavy pages are rasterized and OCRed. **Product documents → Read text** previews extracted text by page and shows OCR/partial-read warnings. The original PDF can be downloaded or removed as a project reference. Files uploaded before PDF support can be processed through **View library → Read PDF**.
+
+Limits: 6 MB per PDF, 25 pages per file, 120,000 extracted characters, 15 seconds per OCR page and 90 seconds for a processing worker. New-project uploads still share the existing 6 MB combined limit. Split larger documents. Password-protected or damaged files produce explicit errors; empty/unreadable scans are not reported as successfully read. OCR is approximate: review prices, quantities and measurements in the preview. Partial extraction is clearly marked.
+
+PDF originals and page-labelled text are stored in the owner-scoped `project_documents` MongoDB collection, outside the workspace snapshot. Matching uploads are deduplicated within the project. Extraction runs in an isolated subprocess with bounded rendering size and concurrency. Relevant page excerpts are selected using the current campaign text and supplied to chat, copy generation and image art direction as project reference data. This does not overwrite account brand settings or train the model. Prompt context is bounded, so a long PDF is represented by selected excerpts rather than every page at once. Embedded product photos are not automatically visual references—upload intended product images through **Add image**.
+
+English OCR is the default. Set `PDF_OCR_LANG` (for example `eng+hin`) only after installing the required Tesseract language packs; `brew install tesseract-lang` installs additional languages on macOS. Set `TESSERACT_CMD` to the executable's absolute path if Uvicorn cannot find it. Native-text PDFs still work without Tesseract; scanned pages then report that OCR needs installation.
+
+PDF regression checks, including real OCR when Tesseract is installed:
+
+```bash
+PYTHONPATH=src/backend conda run -n msml641 python -m unittest test_document_processing test_documents_api -v
+```
+
+### Activity and diagnostic logs
+
+Restart the backend to create the repository's `logs/` folder and begin recording important activity. `app-<pid>.log` contains diagnostics; `activity-<pid>.jsonl` contains structured action/request events with UTC timestamps, request IDs, account/project IDs, status, timing and processing counts. Files rotate at 5 MB with five backups per process. Browser-only actions such as selecting/copying drafts and initiating downloads are logged best-effort; typing and full content are not collected.
+
+Configure `WAVELENGTH_LOG_LEVEL` and optionally `WAVELENGTH_LOG_DIR` in the backend `.env`. Runtime logs and rotated files are excluded from Git. See [logs/README.md](logs/README.md) for event coverage, privacy boundaries, retention behavior and viewing commands.
+
+Cloudflare image requests wait up to 300 seconds for a response by default (15-second connection timeout). Set `CLOUDFLARE_IMAGE_TIMEOUT_SECONDS=300` in `src/backend/.env` to customize the response wait between 30 and 600 seconds. A timeout does not confirm that provider processing stopped; image requests are not automatically retried. Uploaded references remain saved for a manual retry.

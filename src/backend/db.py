@@ -33,3 +33,6 @@ projects_collection = db["projects"]
 projects_collection.create_index([("user_id", 1), ("updated_at", -1)])
 
 brand_presets_collection = db["brand_presets"]
+
+project_documents_collection = db["project_documents"]
+project_documents_collection.create_index([("project_id", 1), ("sha256", 1)], unique=True)
