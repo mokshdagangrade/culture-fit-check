@@ -57,7 +57,7 @@ async function apiFetch(path, options = {}) {
 // to login on a 401 (expired/missing session).
 async function authFetch(path, options = {}) {
   const token = getToken();
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  const headers = { ...(options.body instanceof FormData ? {} : {'Content-Type': 'application/json'}), ...(options.headers || {}) };
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const res = await apiFetch(path, { ...options, headers });
@@ -146,6 +146,9 @@ function renderMarkdown(raw) {
 }
 
 async function copyContent(button, contentElement) {
+  const iconOnly = button.classList.contains('draft-copy-btn');
+  const originalIcon = button.innerHTML;
+  const originalLabel = button.getAttribute('aria-label');
   const text = contentElement.innerText.trim();
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -161,9 +164,17 @@ async function copyContent(button, contentElement) {
         if (!document.execCommand('copy')) throw new Error('Copy unavailable');
       } finally { field.remove(); button.focus(); }
     }
-    button.textContent = 'Copied!';
-  } catch (err) { button.textContent = 'Select text to copy'; }
-  setTimeout(() => { button.textContent = 'Copy'; }, 2500);
+    button.textContent = iconOnly ? '✓' : 'Copied!';
+    if (iconOnly) { button.title = 'Copied!'; button.setAttribute('aria-label', 'Draft copied'); }
+    logClientActivity('draft_copied',{asset_kind:'draft'});
+  } catch (err) {
+    button.textContent = iconOnly ? '!' : 'Select text to copy';
+    if (iconOnly) { button.title = 'Select text to copy'; button.setAttribute('aria-label', 'Copy failed; select text to copy'); }
+  }
+  setTimeout(() => {
+    if (iconOnly) { button.innerHTML = originalIcon; button.title = 'Copy draft'; button.setAttribute('aria-label', originalLabel); }
+    else button.textContent = 'Copy';
+  }, 2500);
 }
 
 function downloadCampaignPoster(image, content, brand) {
@@ -186,7 +197,7 @@ function downloadCampaignPoster(image, content, brand) {
   ctx.fillStyle='#cbb7ff';ctx.font='bold 28px sans-serif';ctx.fillText(brand,70,1140,940);
   ctx.fillStyle='#ffffff';ctx.font='30px sans-serif';
   lines.forEach((line,i)=>ctx.fillText(line,70,1200+i*42));
-  const a=document.createElement('a');a.download='campaign-poster.png';a.href=canvas.toDataURL('image/png');a.click();
+  const a=document.createElement('a');a.download='campaign-poster.png';a.href=canvas.toDataURL('image/png');a.click();logClientActivity('poster_downloaded',{asset_kind:'poster'});
 }
 
 
@@ -200,4 +211,43 @@ function readLogoFile(file) {
     reader.onerror = () => reject(new Error('Could not read the image.'));
     reader.readAsDataURL(file);
   });
+}
+
+
+async function downloadProjectDocument(projectId, documentId, name) {
+  const response=await apiFetch(`/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(documentId)}/download`,{headers:{Authorization:`Bearer ${getToken()}`}});
+  if(response.status===401){clearToken();location.href='login.html';throw new Error('Session expired');}
+  if(!response.ok){const error=await response.json().catch(()=>({}));throw new Error(errorMessage(error.detail,'Could not download the PDF.'));}
+  logClientActivity('document_downloaded',{project_id:projectId,asset_kind:'document'});
+  const url=URL.createObjectURL(await response.blob());
+  const link=document.createElement('a');link.href=url;link.download=name;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+async function previewProjectDocument(projectId, documentId) {
+  const doc=await authFetch(`/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(documentId)}`);
+  let dialog=document.getElementById('document-preview');
+  if(!dialog){
+    dialog=document.createElement('dialog');dialog.id='document-preview';dialog.className='project-dialog document-preview';
+    const close=document.createElement('button');close.className='btn-ghost';close.textContent='Close';close.type='button';close.onclick=()=>dialog.close();
+    const title=document.createElement('h2');title.className='document-title';
+    const warnings=document.createElement('p');warnings.className='document-warnings';
+    const text=document.createElement('pre');text.className='document-text';
+    dialog.append(close,title,warnings,text);document.body.appendChild(dialog);
+  }
+  dialog.querySelector('.document-title').textContent=doc.name;
+  dialog.querySelector('.document-warnings').textContent=(doc.warnings || []).join(' ');
+  dialog.querySelector('.document-text').textContent=doc.pages.map(page=>`Page ${page.page} · ${page.method==='ocr' ? 'OCR' : 'Embedded text'}${page.warning ? ' · '+page.warning : ''}\n\n${page.text || '(No readable text)'} `).join('\n\n────────────\n\n');
+  dialog.showModal();
+}
+
+
+function logClientActivity(event, metadata = {}) {
+  const token=getToken();if(!token)return;
+  const projectId=metadata.project_id || new URLSearchParams(location.search).get('project') || undefined;
+  const body={event,project_id:projectId};
+  if(metadata.state)body.state=metadata.state;
+  if(metadata.asset_kind)body.asset_kind=metadata.asset_kind;
+  // Best effort: analytics cannot block work or recursively report its own failures.
+  apiFetch('/activity',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify(body)}).catch(()=>{});
 }

@@ -32,3 +32,7 @@ training/out/
 training/checkpoints/
 data/pipeline/.env.example
 *.parquet
+
+# Runtime activity and diagnostic logs (retain documentation only)
+logs/*
+!logs/README.md

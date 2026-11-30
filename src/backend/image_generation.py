@@ -39,7 +39,10 @@ def build_image_prompt(content, brand_context=None, campaign_brief='', project_c
                  'Integrate it into balanced clear space without obscuring the product.' if logo_available else '')
     if image_references:
         logo_rule = ''
-    suffix = mark_rules + logo_rule + reference_rules
+    suffix = (mark_rules + logo_rule + reference_rules +
+              ' Photography only: no promotional text, headlines, prices, offers, captions or typography in the image. '
+              'Keep packaging blank except markings already present on supplied product references. '
+              'Do not invent brand names. Campaign lettering will be rendered separately. ')
     rules = (
         'Create one coherent campaign visual grounded in the supplied caption and original brief. '
         'Use relevant brand and project details for product, audience, tone, colors and visual style. '
@@ -141,6 +144,12 @@ def generate_cloudflare_image(content, business_name='', state='', prompt=None, 
         raise ImageGenerationError('Set CLOUDFLARE_ACCOUNT_ID in the backend .env alongside your Cloudflare FLUX_KEY.')
     import requests
     model = '@cf/black-forest-labs/flux-2-klein-4b' if image_references else '@cf/black-forest-labs/flux-1-schnell'
+    try:
+        read_timeout = int(os.getenv('CLOUDFLARE_IMAGE_TIMEOUT_SECONDS', '300'))
+        if not 30 <= read_timeout <= 600:
+            raise ValueError
+    except ValueError:
+        raise ImageGenerationError('CLOUDFLARE_IMAGE_TIMEOUT_SECONDS must be an integer between 30 and 600.') from None
     prompt = prompt or build_image_prompt(content)
     try:
         options = {'json': {'prompt': prompt, 'steps': 4}}
@@ -154,7 +163,7 @@ def generate_cloudflare_image(content, business_name='', state='', prompt=None, 
         response = requests.post(
             f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}',
             headers={'Authorization': 'Bearer ' + os.environ['FLUX_KEY'].strip()},
-            timeout=(15, 120), **options,
+            timeout=(15, read_timeout), **options,
         )
         if response.status_code in (401, 403):
             raise ImageGenerationError('Cloudflare rejected access. Check FLUX_KEY has Workers AI access to CLOUDFLARE_ACCOUNT_ID.')
@@ -200,9 +209,10 @@ def generate_cloudflare_image(content, business_name='', state='', prompt=None, 
     except Exception as exc:
         # Log only exception class, never messages, request bodies or auth headers.
         kind = type(exc).__name__
-        logger.warning('Cloudflare image transport/response error: type=%s model=%s', kind, model)
+        logger.warning('Cloudflare image transport/response error: type=%s model=%s references=%s read_timeout_seconds=%s', kind, model, len(image_references or []), read_timeout)
         if kind in ('Timeout', 'ReadTimeout', 'ConnectTimeout'):
-            message = 'Cloudflare image generation timed out after waiting for the service. Please retry.'
+            message = (f'Cloudflare image generation timed out (connection limit 15s; response wait limit {read_timeout}s). '
+                       'The service may still be processing the request. Wait briefly before retrying; your uploaded references remain saved.')
         elif kind == 'ConnectionError':
             message = 'Cannot connect to Cloudflare image generation. Check your internet connection and retry.'
         else:

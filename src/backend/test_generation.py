@@ -52,6 +52,23 @@ class GenerationTests(unittest.TestCase):
                 with self.assertRaises(llm.LLMError):
                     llm.call_llm('launch')
 
+    def test_groq_reasoning_budget_and_bounded_retry(self):
+        fake = MagicMock()
+        truncated = MagicMock(choices=[MagicMock(finish_reason='length')])
+        complete = MagicMock(choices=[MagicMock(finish_reason='stop', message=MagicMock(content='Complete draft'))])
+        provider = ('Groq', 'test-key', 'https://api.groq.com/openai/v1', 'openai/gpt-oss-20b')
+        with patch.object(llm, 'provider_client', return_value=fake):
+            fake.chat.completions.create.side_effect = [truncated, complete]
+            self.assertEqual(llm._call_single('brief', provider=provider), 'Complete draft')
+            calls = fake.chat.completions.create.call_args_list
+            self.assertEqual([c.kwargs['max_tokens'] for c in calls], [8192, 16384])
+            self.assertTrue(all(c.kwargs['reasoning_effort'] == 'low' for c in calls))
+            fake.chat.completions.create.reset_mock()
+            fake.chat.completions.create.side_effect = [truncated, truncated]
+            with self.assertRaisesRegex(llm.LLMError, 'truncated'):
+                llm._call_single('brief', provider=provider)
+            self.assertEqual(fake.chat.completions.create.call_count, 2)
+
     def test_gemini_budget_and_high_demand_error(self):
         import llm
         from openai import APIStatusError

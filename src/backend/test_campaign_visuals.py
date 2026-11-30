@@ -40,6 +40,11 @@ class CampaignVisualTests(unittest.TestCase):
         self.assertEqual(copy['offer'],'')
         self.assertEqual(copy['date'],'')
 
+    def test_product_headline_ignores_opening_weather(self):
+        text = ('The sky is clear and crisp today, making it the perfect time to lean into your morning ritual. '
+                'We’re delighted to introduce the Tiramisu Velvet Latte, our newest seasonal inspiration for your home brewing.')
+        self.assertEqual(extract_poster_copy(text)['headline'], 'Tiramisu Velvet Latte')
+
     def test_poster_keeps_visual_and_draws_readable_panel(self):
         visual=Image.new('RGB',(512,512),'yellow');output=BytesIO();visual.save(output,format='JPEG')
         data='data:image/jpeg;base64,'+base64.b64encode(output.getvalue()).decode()
@@ -58,6 +63,7 @@ class CampaignVisualTests(unittest.TestCase):
             prompt=build_image_prompt('Launch',image_references=refs)
         self.assertIn('do not bend, duplicate, fuse',prompt)
         self.assertIn('Do not copy product markings onto unrelated props',prompt)
+        self.assertIn('no promotional text, headlines, prices',prompt)
         self.assertLessEqual(len(prompt),2048)
 
 

@@ -18,7 +18,7 @@ from typing import Optional
 import bcrypt
 import jwt
 from bson import ObjectId
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 
 from db import users_collection  # importing db also runs load_dotenv()
 
@@ -57,7 +57,7 @@ def decode_token(token: str) -> str:
         raise HTTPException(status_code=401, detail="Invalid session")
 
 
-def get_current_user(authorization: Optional[str] = Header(None)) -> dict:
+def get_current_user(authorization: Optional[str] = Header(None), request: Request = None) -> dict:
     """FastAPI dependency: reads the Bearer token, returns the user document."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing or malformed Authorization header")
@@ -66,4 +66,6 @@ def get_current_user(authorization: Optional[str] = Header(None)) -> dict:
     user = users_collection.find_one({"_id": ObjectId(user_id)})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    if request is not None:
+        request.state.actor_id = str(user["_id"])
     return user

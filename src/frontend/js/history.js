@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   requireAuth();
   const box = document.getElementById('history');
   box.addEventListener('click', e => {
+    const asset=e.target.closest('a[download]');if(asset)logClientActivity(asset.download.includes('poster') ? 'poster_downloaded' : 'image_downloaded',{asset_kind:asset.download.includes('poster') ? 'poster' : 'image'});
     const button = e.target.closest('[data-copy-history]');
     const poster = e.target.closest('[data-poster]');
     if (poster) {const entry=poster.closest('.history-entry');downloadCampaignPoster(entry.querySelector('img'),entry.querySelector('.history-copy').textContent,'');}
