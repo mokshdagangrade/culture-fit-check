@@ -19,7 +19,9 @@ There is no hosted deployment. The app runs locally against a local MongoDB; the
 fine-tuned generator runs on a university GPU reached over an SSH tunnel, which
 needs a cluster allocation and VPN.
 
-**Session recording:** https://drive.google.com/file/d/1O1eYY_2NqgOhM3TsbmDe4fAsekIIOrfg/view?usp=sharing
+**User-testing recording:** [Watch the session](https://drive.google.com/file/d/1O1eYY_2NqgOhM3TsbmDe4fAsekIIOrfg/view?usp=sharing)
+
+**Application demo:** [demo.mov](demo.mov)
 
 ## Quickstart
 
@@ -32,14 +34,18 @@ creates indexes at import, so Uvicorn exits if it cannot connect.
 brew services start mongodb-community     # or: docker run -d -p 27017:27017 mongo
 ```
 
+Run each terminal from the repository root. The commands below create a new local environment; preserve an existing `.env` rather than overwriting it.
+
 **2. Backend**
 
 ```bash
 cd src/backend
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-cp .sample.env .env
+test -f .env || cp .sample.env .env
 ```
+
+For scanned-PDF OCR on macOS, also install the system engine with `brew install tesseract`.
 
 Set `JWT_SECRET` to any long random string (`openssl rand -hex 32`) and one
 provider key. Verify the provider answers before using the UI:
@@ -62,10 +68,16 @@ session token and the cross-origin fetch are both unreliable.
 **4. Signal data** — drafts are ungrounded until the pipeline has run:
 
 ```bash
-python3 data/pipeline/run_extract.py
-python3 -m nbconvert --to notebook --execute --output-dir /tmp/wl \
+source src/backend/venv/bin/activate
+python -m pip install -r data/pipeline/requirements.txt nbconvert ipykernel
+python -m ipykernel install --user --name wavelength --display-name "Wavelength"
+# Configure source API keys and WIKIMEDIA_CONTACT in data/pipeline/.env.
+# Use the same MongoDB URI and database as the backend.
+python data/pipeline/run_extract.py
+python data/pipeline/load_mongo.py
+python3 -m nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=wavelength --ExecutePreprocessor.timeout=600 --output-dir /tmp/wl \
   data/pipeline/notebooks/json_to_tables.ipynb
-python3 -m nbconvert --to notebook --execute --output-dir /tmp/wl \
+python3 -m nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=wavelength --ExecutePreprocessor.timeout=600 --output-dir /tmp/wl \
   data/pipeline/notebooks/data_cleaning.ipynb
 python3 data/pipeline/load_candidates.py
 ```
@@ -130,13 +142,13 @@ One training test errors on a stale fake tokenizer; see `training/README.md`.
 
 | Document | Covers |
 |---|---|
-| [SETUP.md](SETUP.md) | Detailed first-run setup |
-| [data/README.md](data/README.md) | The nine signal sources, keys, cleaning and loading |
-| [data/fixtures/README.md](data/fixtures/README.md) | Brand preset schema and import |
-| [training/README.md](training/README.md) | Dataset preparation, LoRA training, the review harness |
-| [serving/README.md](serving/README.md) | Serving the adapter on Slurm, the SSH tunnel, failure modes |
-| [logs/README.md](logs/README.md) | Event coverage, privacy boundaries, retention |
-| [reports/](reports/) | Weekly reports and the final evaluation write-up |
+| [SETUP.md](../../SETUP.md) | Detailed first-run setup |
+| [data/README.md](../../data/README.md) | The nine signal sources, keys, cleaning and loading |
+| [data/fixtures/README.md](../../data/fixtures/README.md) | Brand preset schema and import |
+| [training/README.md](../../training/README.md) | Dataset preparation, LoRA training, the review harness |
+| [serving/README.md](../../serving/README.md) | Serving the adapter on Slurm, the SSH tunnel, failure modes |
+| [logs/README.md](../../logs/README.md) | Event coverage, privacy boundaries, retention |
+| [reports/](../../reports/) | Weekly reports and the final evaluation write-up |
 
 ## Team
 
@@ -154,10 +166,10 @@ and source quotas, LLM ranking, per-state generation with an inspectable
 evidence trail, and campaign images.
 
 Measured so far: precision@3 of 20.0% and recall of usable signals of 85.7% on a
-290-row human-labelled review subset, against a pool ceiling of 23.3%; safety-gate
+290-row human-labelled review subset, against a total-supply upper bound of 23.3%; safety-gate
 precision of 66.7%, with the error concentrated in one refusal category.
 
 Not yet measured: the fine-tuned adapter has no baseline comparison against the
 base model, the held-out test split is unscored, and a second reviewer has not
 labelled the overlap set, so the retrieval figures have no agreement ceiling.
-See the final report in [reports/](reports/) for the full account.
+See [report.md](report.md) for the full account.
