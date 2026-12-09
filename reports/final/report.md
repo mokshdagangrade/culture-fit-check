@@ -1,6 +1,7 @@
 ---
 team: Wavelength
 session: Final Report
+date: 2026-12-08
 members:
 - name: Stuti Patel
   github: stupatel
@@ -22,9 +23,10 @@ north_star:
   note: >
     Measured on the 290-row labelled review subset, not the 40-candidate pool
     the product builds at request time. With 21 usable signals across 30
-    samples and 90 top-3 slots, the ceiling for precision@3 is 23.3%; the
-    ranker reached 85.7% of it. A single reviewer labelled the set and the
-    overlap slice is unlabelled, so these figures have no inter-rater ceiling.
+    samples and 90 top-3 slots, an upper bound for precision@3 is 23.3%; the
+    ranker recovered 85.7% of labelled usable signals. A single reviewer labelled
+    the set and the overlap slice is unlabelled, so inter-rater agreement
+    has not been measured.
 ---
 
 
@@ -64,8 +66,8 @@ brand profile + brief ──┐                       ▼
                prompt_builder  ◄───────────────┘
                        │
                        ▼
-      generator: hosted provider chain (Gemini → Groq → Hugging Face)
-                 or opt-in fine-tuned adapter (vLLM, SSH tunnel)
+      generator: fine-tuned adapter (vLLM, SSH tunnel), when configured
+                 otherwise hosted chain (Gemini → Groq → Hugging Face)
                        │
                        ▼
  per-state drafts + context panel (signal, scope, score, reason) ──► image / poster (FLUX)
@@ -90,7 +92,7 @@ We also trained a fine-tuned generator: Qwen3-4B-Instruct-2507 with LoRA on a br
 
 The 97-row test split has not been used, and no test-split evaluation exists in `training/out/`. It is held for the base-versus-adapter comparison described under Baselines, which has not been run. The split removes exact overlap only, not paraphrases or campaign families.
 
-**Metrics and results:** Retrieval was evaluated on a 290-row stratified review set, source-balanced and shuffled, with model scores hidden from the reviewer. Measured on one cleaned snapshot, with the shipped safety gate and candidate pool. Confidence intervals are Wilson intervals at 95%.
+**Metrics and results:** Retrieval was evaluated on a 290-row stratified review set, source-balanced and shuffled, with model scores hidden from the reviewer. Measured on one cleaned snapshot, with the shipped safety gate and candidate pool. Confidence intervals are descriptive Wilson intervals at 95%; candidate-level intervals do not account for clustering within campaign samples.
 
 | Measure | Result | 95% CI |
 |---|---|---|
@@ -118,17 +120,19 @@ Per source, among gate-passed candidates:
 
 The intervals matter more than the point estimates here. Four of the eight sources rest on fewer than five observations and their intervals span most of the range, so they support no conclusion about those sources.
 
-**Ranker.** The review artifact was first generated without a reachable provider, so every row carried `rank_method: fallback:no-llm` and no model rank, and the headline retrieval metric was blank. We re-scored the same 290 items with the current ranker, grouped into their original 30 samples. The ranker sees the brand name, industry, brief and state — the same context the reviewer saw — so the comparison is symmetric.
+**Ranker.** The review artifact was first generated without a reachable provider, so every row carried `rank_method: fallback:no-llm` and no model rank, and the headline retrieval metric was blank. On December 8, 2026, we re-scored the same 290 items with the current ranker, grouped into their original 30 samples. The ranker sees the brand name, industry, brief and state — the same context the reviewer saw — so the comparison is symmetric.
 
 | Measure | Result | 95% CI |
 |---|---|---|
 | precision@3 | 18/90 (20.0%) | 13.0–29.4% |
-| ceiling given the pool | 21/90 (23.3%) | — |
+| upper bound given the total usable signals | 21/90 (23.3%) | — |
 | recall of usable signals | 18/21 (85.7%) | 65.4–95.0% |
 | lenient precision@3 (counts "plausible stretch") | 47/90 (52.2%) | 42.0–62.2% |
 | top-1 agreement | 10/15 (66.7%) | 41.7–84.8% |
 
-Precision@3 is bounded by the pool. With 21 usable signals across 30 samples and three slots per sample, no ranker could exceed 23.3%. Reaching 20.0% means the ranker recovered 85.7% of what was there to find, and raised the density of usable signals 2.2× over the 9.1% base rate (1.5× on the lenient measure). Read precision and recall together: precision alone is gameable by selecting nothing, recall alone by selecting everything.
+Top-1 agreement is computed over 15 of the 16 samples carrying a first-pick label. In the sixteenth, the reviewer’s first pick was refused by the safety gate (`violence:murder` on an event title) and never reached the ranker. This exclusion illustrates the gate’s over-refusal costing a usable signal; the reported agreement is conditional on the first pick reaching the ranker.
+
+Precision@3 is bounded by the pool. With 21 usable signals across 30 samples and three slots per sample, no ranker could exceed 23.3%. Reaching 20.0% means the ranker recovered 85.7% of what was there to find, and raised the density of usable signals 2.2× over the 9.1% base rate (1.5× on the lenient measure). The exact achievable precision@3 ceiling depends on how usable signals are distributed across samples: sum(min(3, usable signals per sample)) / 90. The reported 23.3% is an upper bound, not a verified achievable ceiling. These results use fixed top-three ranks; production selection additionally applies a score threshold, so its precision and recall require separate measurement.
 
 Three limits on this figure. It is measured over the 290-row review subset, not the 40-candidate pool the product builds at request time, so ranks are relative to that subset. Ranks are by model score and do not apply the shipped score floor of 5, so the product would select a subset of these. And it measures the current ranker prompt, which was revised after the recall defect described below, not the prompt that produced the review set.
 
@@ -148,12 +152,12 @@ Fine-tuning ran for three epochs (153 steps, 14m24s, RTX A6000, bf16, LoRA rank 
 
 **Baselines, stated plainly:** We have **no baseline comparison for generation**. The planned three-way run (base zero-shot, base with few-shot examples, adapter) on held-out brands has not happened, and validation loss does not show that the adapter writes better copy. The ranker figures above measure the review subset, not the production pool: the snapshot those labels came from no longer exists in MongoDB or on disk, so production-pool precision cannot be recovered. Because the 290 labels are model-proposed and human-reviewed with zero overrides, and the 50-row overlap set was generated but never labelled (0 of 50 rows carry a rating), they remain a development set with no agreement ceiling.
 
-**Does the measured system match the shipped one?** Partly, and less closely than when the measurement was taken. The gate and candidate-pool figures come from the shipped `trend_service` and `candidate_service`, but they were measured on a snapshot collected while the Google Trends extractor was silently skipped, so the measured pool contained no trends at all. The shipped pipeline now collects trends for all 50 states, and a later snapshot filled the trends quota in every state pool. The per-source table therefore describes a pool the product no longer builds. The ranker figures measure the current prompt against that older signal subset. The trained adapter serves end to end as the project's primary model when its endpoint is configured, but it has not been compared with the hosted generation alternative.
+**Does the measured system match the shipped one?** Partly. The evaluation uses the application's safety gate and candidate-pool logic, but the ranker was scored on the saved 290-row review subset rather than a complete production pool. That subset includes 26 gate-passed trend candidates; none received the reviewer's highest usability rating. The reported ranks use the revised ranking prompt without the production score threshold, so they do not directly measure the signals the application would select at request time. Changes in source availability and refreshed data can also change the candidate mix. The trained adapter serves end to end as the project's primary model when its endpoint is configured, but it has not been compared with the hosted generation alternative.
 
 **Where the system fails:**
 
 - *Signal supply, not ranking, is the bottleneck — now measured.* Only 9.1% of gate-passed candidates were rated usable, which caps precision@3 at 23.3% over 90 slots. The ranker reached 20.0%, recovering 85.7% of the usable signals present. Improving the ranker cannot raise a number the pool does not contain.
-- *A missing dependency silently zeroed the primary signal source.* The trends extractor skipped every state with `No module named 'trendspyg'` while the extract, both notebooks and the loader all reported success. The 0-of-26 trends figure measures that failure, not the source. Installing the dependency produced 480 trend rows across 50 states and filled the trends quota in every state pool. A source can be absent from the product while the whole pipeline reports healthy.
+- *A missing dependency caused a source-level extraction failure.* When `trendspyg` was unavailable, the extractor skipped Google Trends for each state and logged `No module named 'trendspyg'`. This is an ingestion failure, distinct from the review set's 0-of-26 usability result: the former concerns whether data was fetched, while the latter concerns whether fetched candidates were useful for the sampled campaigns. A pipeline run that continues after a source is skipped does not establish complete source coverage; per-source extraction status must also be checked.
 - *The ranker's earlier prompt failed on recall, not precision.* On a request with a full 40-candidate pool and a working ranker, every candidate scored 0.0 for a direct-to-consumer skincare brand — including a `Cyber Monday` calendar signal on the eve of Cyber Monday. The prompt instructed strictness three times, gave no example of a good hook, and framed every candidate as "local" while tagging shopping holidays `[national]`. Revising it produced selections on the same brief. The measured recall of 85.7% above is of the revised prompt.
 - *The safety gate's error is concentrated in the `death` category*, which is wrong 81% of the time, almost entirely on event and performance titles. Violent and political terms such as `murdered`, `ballots` and `voter` are missed in the other direction. The trend service containing the gate has no tests.
 - *Hosted providers broke twice,* once for images (billing) and once for the ranker (`model_not_supported`), and a Hugging Face routing change broke the repository's default configuration for everyone.
@@ -163,7 +167,7 @@ Fine-tuning ran for three epochs (153 steps, 14m24s, RTX A6000, bf16, LoRA rank 
 
 ## 4. User evidence
 
-Two participants, both University of Maryland students with no prior exposure to the product, used the running application to complete a campaign request while we observed. A recording of the session is at this link. The findings below come from that observation rather than a structured protocol, and with two participants they indicate where to look rather than establish frequency.
+Two participants, both University of Maryland students with no prior exposure to the product, used the running application to complete a campaign request while we observed. A recording of the session is available [here](https://drive.google.com/file/d/1O1eYY_2NqgOhM3TsbmDe4fAsekIIOrfg/view?usp=sharing). The findings below combine observed behavior and direct participant feedback rather than a structured protocol, and with two participants they indicate where to look rather than establish frequency.
 
 ### Finding 1: Users bypassed the format controls and expressed intent in natural language
 
@@ -182,6 +186,15 @@ Participants assumed the interface was connected to their email and social accou
 - **Severity:** High. The expectation is formed early and discovered late.
 
 
+### Finding 3: Users requested clearer access to past conversations
+
+Users requested clearer access to chat history so they could find and revisit earlier prompts and drafts within a project. This finding reflects direct participant feedback rather than an observed failure to complete a navigation task.
+
+- **Interpretation:** Saving conversations is useful only if users can easily find the earlier prompt and draft they want to revisit. A long chat thread and a separate History page may make that relationship less clear.
+- **Recommendation:** Make project chat history easier to find and browse, with brief previews of earlier prompts and drafts and a clear way to return to the relevant conversation.
+- **Severity:** Moderate. Difficulty finding earlier conversations can add friction when resuming work; its effect on task completion has not been measured.
+
+
 ## 5. Ethics and limitations
 
 **Data rights:** The two training datasets are openly licensed (Apache 2.0 and CC0 per their dataset cards), and we recorded every source, its access method and key requirement in `data/README.md`. We did not complete a reuse-rights review of each signal source. The ESPN endpoint is undocumented, so there are no published terms to rely on, and the Reddit data comes from a third-party archive (Arctic Shift), not Reddit's own API, which required approval we did not have. News and events use free tiers. We excluded `marketing-instruct-8k` partly on quality grounds, and its card says some examples are synthetic and US-centric.
@@ -196,4 +209,4 @@ The safety gate is biased in both directions, over-refusing mourning and memoria
 
 **Limitations and reproducibility:** Results cannot be generalised across time. The multi-state request still fails as a whole when one state fails. The self-hosted adapter depends on a cluster allocation and VPN and is a demonstration, not a deployment. Code, prompts, split seed and run configuration are version-controlled. Two issues remain open: `training/test_prepare_data.py` still errors because its fake tokenizer defines only `apply_chat_template` while `encode_example` now calls the tokenizer directly, leaving untested the masking logic that failed twice during the first GPU run; and `requirements-train.txt` still pins `transformers==4.57.1` while training ran on 5.x, with `train.py` made version-tolerant through a computed `warmup_steps` rather than the pin being updated.
 
-**What we would do next:** run the three-way generation comparison on held-out brands and score the held-out test split; obtain a second reviewer's labels on the 50-row overlap set so the retrieval figures have an agreement ceiling; remove or narrow the `death` category in the safety gate and re-measure; schedule daily extraction so the signal store does not go stale between runs; and record real task tests on the running product.
+**What we would do next:** run the three-way generation comparison on held-out brands and score the held-out test split; obtain a second reviewer's labels on the 50-row overlap set so the retrieval figures have an agreement ceiling; remove or narrow the `death` category in the safety gate and re-measure; schedule daily extraction so the signal store does not go stale between runs; and expand task-based user testing beyond the two observed participants.
