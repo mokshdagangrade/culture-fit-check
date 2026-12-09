@@ -16,7 +16,7 @@ import logging
 import time
 import uuid
 from app_logging import configure_logging, audit, request_id
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, logger
 from fastapi.responses import Response
 from urllib.parse import quote
 from document_processing import DocumentError, MAX_BYTES, decode_pdf, select_document_passages
@@ -45,7 +45,13 @@ from models import (
 
 configure_logging()
 app = FastAPI(title="Wavelength API", version="0.2.0")
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
+@app.exception_handler(RequestValidationError)
+async def log_validation_error(request, exc):
+    logger.warning("422 on %s: %s", request.url.path, exc.errors())
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 @app.middleware('http')
 async def log_request(request, call_next):
